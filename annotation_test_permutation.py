@@ -1040,6 +1040,7 @@ def process_protein(
     direction: str = "enrichment",
     stats: dict | None = None,
     exclusive: bool = False,
+    cohort_contrast: bool = False,
 ) -> pd.DataFrame | None:
     """Build the label matrix, run the permutation test, and write the per-protein parquet.
 
@@ -1102,7 +1103,13 @@ def process_protein(
                     label_matrix, adjacency_matrix, rows
                 )
 
-    if mu_lookup is not None:
+    if cohort_contrast:
+        from cohort_specificity import cohort_cc_protein
+
+        pvals_df = cohort_cc_protein(
+            uniprot_id, prot_rvas_df, label_matrix, row_meta, seq_len, n_perm, seed, alternative
+        )
+    elif mu_lookup is not None:
         pvals_df = test_protein_annotations_mu(
             uniprot_id, prot_rvas_df, label_matrix, row_meta, seq_len, n_perm,
             lambda_hat, mu_lookup, seed, direction,
@@ -1155,6 +1162,7 @@ def run_annotation_test(
     min_denovo: int = 5,
     direction: str = "enrichment",
     exclusive: bool = False,
+    cohort_contrast: bool = False,
 ) -> pd.DataFrame:
     """Run the annotation test for every protein present in both rvas_df and ann_df.
 
@@ -1197,6 +1205,8 @@ def run_annotation_test(
     exclusive: drop variants (aa_pos, aa_alt) seen in both cases and controls, re-applied in
         every permutation (see exclusive_case_control). alternative="greater" only; not
         with the de novo mode.
+    cohort_contrast: case-control cohort-heterogeneity test (see cohort_specificity.py); rvas_df
+        needs ac_case_a/ac_control_a/ac_case_b/ac_control_b. Not with mu_lookup, stratum_col or exclusive.
     cleanup_per_protein: delete the per-protein parquet shards once results.* is
         written, see summarize_annotation_test.
     format: "tsv.gz" (default) or "parquet" for the pooled results file. Per-protein
@@ -1208,6 +1218,8 @@ def run_annotation_test(
     n_perm) are reused, so a crashed run resumes; use a fresh results_dir after changing
     other parameters.
     """
+    if cohort_contrast and (mu_lookup is not None or stratum_col is not None or exclusive):
+        raise ValueError("cohort_contrast is incompatible with mu_lookup, stratum_col and exclusive")
     if exclusive and (alternative != "greater" or mu_lookup is not None):
         raise ValueError("exclusive requires alternative='greater' and is not available in de novo mode")
     results_dir = Path(results_dir)
@@ -1315,6 +1327,7 @@ def run_annotation_test(
             direction=direction,
             stats=ann_stats,
             exclusive=exclusive,
+            cohort_contrast=cohort_contrast,
         )
 
     n_resumed = sum(
